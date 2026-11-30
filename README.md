@@ -11,14 +11,18 @@ This is the Round 2 working prototype. It covers two complete tasks on a bundled
 
 > The portal is a local demo ("SANDBOX – Not a government website"). It uses no real government site, emblem or data.
 
-## Run it (no keys, no install)
+## Run it (no keys, no .env needed)
 
 ```bash
-git clone <this repo> && cd BolKar
-python3 -m http.server 8000      # or: npm start
+git clone https://github.com/AnkitaVekariya/BolKar.git && cd BolKar
+docker compose up --build
 ```
 
-Open **http://localhost:8000** in **Chrome** (desktop or Android) and tap the big mic. Speech recognition needs Chrome or Edge on `localhost` or `https`. In other browsers you can type what the user says in the demo drawer.
+Open **http://localhost:3000** in **Chrome** (desktop or Android) and tap the big mic.
+
+Without Docker, run `python3 -m http.server 3000` from the repo folder instead.
+
+Speech recognition needs Chrome or Edge on `localhost` or `https`. In other browsers you can type what the user says in the demo drawer. The app uses no environment variables and no API keys.
 
 Tests for the speech parsing (numbers, dates, fuzzy dropdowns, Aadhaar checksum, commands, privacy redaction):
 
