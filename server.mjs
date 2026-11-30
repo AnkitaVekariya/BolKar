@@ -31,7 +31,7 @@ Numbers are replaced by [NUMBER]. Reply ONLY with JSON:
  "lang": one of ${LANGS} — the language the user speaks,
  "confidence": 0..1}
 kisan = checking PM-Kisan installment/payment status. pension = applying for old-age pension / filling the pension form.
-question = asking for information (eligibility, amounts, documents, how things work). profile_show = asks what BolKaro remembers about them.
+question = asking for information (eligibility, amounts, documents, how things work). If the user ASKS something about a scheme (kya chahiye, kitna, kab, kaise, kaun, what, how much, which documents), the intent is question even when it mentions pension or kisan; only a request to check status or to fill/apply is kisan/pension. profile_show = asks what BolKaro remembers about them.
 profile_delete = asks to forget / delete their saved details.`,
   },
   answer: {
