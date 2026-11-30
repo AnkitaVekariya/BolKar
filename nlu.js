@@ -20,14 +20,26 @@ function schwa(u) {
     if (u[i].inh && u[i - 1].v && u[i + 1].c && u[i + 1].v) u[i].v = '';
 }
 
+// Bengali, Gurmukhi, Gujarati, Odia, Telugu, Kannada, Malayalam share Devanagari's Unicode layout (ISCII order).
+const SCRIPT = [[0x0980, 0], [0x0A00, 0], [0x0A80, 0], [0x0B00, 0], [0x0C00, 1], [0x0C80, 1], [0x0D00, 1]];
+function toDeva(ch) {
+  const cp = ch.codePointAt(0);
+  const s = SCRIPT.find(([b]) => cp >= b && cp < b + 0x80);
+  return s ? [String.fromCodePoint(cp - s[0] + 0x0900), s[1]] : [ch, 0];
+}
+
 export function translit(s) {
   s = String(s ?? '').normalize('NFC');
-  let out = '', w = [], tamil = false, aytham = false;
+  let out = '', w = [], tamil = false, aytham = false, drav = false;
   const flush = () => {
-    if (w.length) { if (!tamil) schwa(w); out += w.map(u => u.c + u.v + (u.n || '')).join(''); }
-    w = []; tamil = false;
+    if (w.length) { if (!tamil && !drav) schwa(w); out += w.map(u => u.c + u.v + (u.n || '')).join(''); }
+    w = []; tamil = false; drav = false;
   };
-  for (const ch of s) {
+  for (let ch of s) {
+    let d;
+    [ch, d] = toDeva(ch);
+    if (d) drav = true; // Telugu/Kannada/Malayalam keep the final vowel
+
     const last = w[w.length - 1];
     if (CON[ch]) {
       tamil = ch >= '஀';
@@ -357,8 +369,11 @@ const TA_MARK = keySet(['vanakkam', 'pannanum', 'pannunga', 'pannu', 'venum', 'v
 const HI_MARK = keySet(['hai', 'ki', 'ka', 'ke', 'nahi', 'nahin', 'mera', 'meri', 'mere', 'mujhe', 'kya', 'aayi', 'aaya', 'chahiye', 'bharna',
   'karna', 'hain', 'ho', 'se', 'ko', 'wala', 'wali', 'kist', 'apna', 'apni', 'namaste', 'hindi']);
 const EN_MARK = keySet(['hello', 'i', 'want', 'my', 'check', 'please', 'the', 'is', 'what', 'fill', 'apply', 'english', 'need', 'did']);
+const SCRIPT_LANG = [[/[\u0B80-\u0BFF]/, 'ta'], [/[\u0C00-\u0C7F]/, 'te'], [/[\u0980-\u09FF]/, 'bn'], [/[\u0A80-\u0AFF]/, 'gu'],
+  [/[\u0C80-\u0CFF]/, 'kn'], [/[\u0D00-\u0D7F]/, 'ml'], [/[\u0A00-\u0A7F]/, 'pa']];
 export function detectLang(text) {
-  if (/[஀-௿]/.test(text)) return 'ta';
+  const sl = SCRIPT_LANG.find(([re]) => re.test(text));
+  if (sl) return sl[1];
   const w = kw(text);
   if (w.some(x => TA_MARK.has(x) || (x.length > 4 && x.endsWith('num')))) return 'ta';
   if (/^[\x00-\x7F]*$/.test(text) && !w.some(x => HI_MARK.has(x)) && w.some(x => EN_MARK.has(x))) return 'en';
@@ -366,8 +381,10 @@ export function detectLang(text) {
 }
 
 const YES = keySet(['haan', 'han', 'ha', 'haanji', 'hanji', 'ji', 'sahi', 'theek', 'thik', 'bilkul', 'yes', 'yeah', 'yep', 'ok', 'okay', 'correct',
-  'right', 'aamaam', 'aama', 'sari', 'bhejo', 'bhej', 'bhejdo', 'send', 'submit', 'anuppu', 'anuppunga', 'zaroor', 'jarur', 'kardo']);
-const NO = keySet(['nahi', 'nahin', 'nai', 'na', 'galat', 'no', 'nope', 'illa', 'illai', 'vendam', 'thappu', 'tappu', 'wrong', 'mat']);
+  'right', 'aamaam', 'aama', 'sari', 'bhejo', 'bhej', 'bhejdo', 'send', 'submit', 'anuppu', 'anuppunga', 'zaroor', 'jarur', 'kardo',
+  'avunu', 'sare', 'haudu', 'athe', 'sheri', 'hyan', 'ho', 'hoy', 'pathav', 'pampu', 'kalisu', 'ayakku']);
+const NO = keySet(['nahi', 'nahin', 'nai', 'na', 'galat', 'no', 'nope', 'illa', 'illai', 'vendam', 'thappu', 'tappu', 'wrong', 'mat',
+  'ledu', 'kadu', 'vaddu', 'beda', 'alla', 'venda', 'bhul', 'chuk']);
 export function yesNo(text) {
   const w = kw(text);
   if (w.some(x => NO.has(x))) return 'no';
@@ -404,10 +421,16 @@ export function command(text) {
     if (f) return { edit: f };
   }
   if (w.length > 5) return null;
-  const sw = has(w, ['mein', 'me', 'mai', 'bolo', 'boliye', 'switch', 'speak', 'language', 'bhasha', 'pesunga', 'pesu', 'in']) || w.length === 1;
+  const sw = has(w, ['mein', 'me', 'mai', 'bolo', 'boliye', 'switch', 'speak', 'language', 'bhasha', 'pesunga', 'pesu', 'in', 'lo', 'matladu', 'matladandi', 'bolun', 'bola', 'mathanadu', 'samsarikku', 'kotha']) || w.length === 1;
   if (sw && has(w, ['tamil', 'tamizh', 'thamizh'])) return { lang: 'ta' };
   if (sw && has(w, ['hindi'])) return { lang: 'hi' };
   if (sw && has(w, ['english', 'angrezi'])) return { lang: 'en' };
+  for (const [l, names] of [['te', ['telugu']], ['bn', ['bangla', 'bengali']], ['mr', ['marathi']], ['gu', ['gujarati']],
+    ['kn', ['kannada']], ['ml', ['malayalam']], ['pa', ['punjabi']]]) if (sw && has(w, names)) return { lang: l };
+  if (has(w, ['profile', 'profail', 'jankari', 'details', 'vivaram', 'yaad']) || j.includes(' kya yaad ')) {
+    if (has(w, ['mitao', 'mita', 'hatao', 'delete', 'bhool', 'bhul', 'forget', 'aliyunga', 'remove'])) return 'profile_delete';
+    if (has(w, ['batao', 'bataiye', 'dikhao', 'show', 'sollu', 'sollunga', 'kya', 'what', 'tell'])) return 'profile_show';
+  }
   if (j.includes(' band kar') || has(w, ['cancel', 'raththu', 'rathu', 'khatam'])) return 'cancel';
   if (has(w, ['ruko', 'ruk', 'rukiye', 'rukjao', 'stop', 'wait', 'niruthu', 'niruththu', 'niruthunga', 'thahro'])) return 'pause';
   if (j.includes(' fir se ') || has(w, ['dobara', 'repeat', 'again', 'firse', 'marupadiyum', 'marupatiyum', 'thirumba', 'thirumpa'])) return 'repeat';

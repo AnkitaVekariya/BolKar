@@ -1,17 +1,17 @@
 import * as N from './nlu.js';
-import { t, STR, LBL, MONTH } from './i18n.js';
+import { t, STR, lbl, month, LANGS } from './i18n.js';
 
 const $ = s => document.querySelector(s);
 const frame = $('#portal');
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-const BCP = { hi: 'hi-IN', ta: 'ta-IN', en: 'en-IN' };
+const BCP = { hi: 'hi-IN', ta: 'ta-IN', te: 'te-IN', bn: 'bn-IN', mr: 'mr-IN', gu: 'gu-IN', kn: 'kn-IN', ml: 'ml-IN', pa: 'pa-IN', en: 'en-IN' };
 const NOISE_RMS = 0.05; // ponytail: one fixed threshold; calibrate per device if it false-alarms
-const S = { lang: 'hi', locked: false, slow: false, chunk: false, noiseSim: false, mic: 'idle', busy: false, denied: false, queued: null, inbox: [] };
+const S = { vadOn: true, floor: 0.01, numeric: false, turn: null, lang: 'hi', locked: false, slow: false, chunk: false, noiseSim: false, mic: 'idle', busy: false, denied: false, queued: null, inbox: [] };
 class Cancel extends Error {}
 const BACK = { back: true };
 
 // ---------- UI ----------
-const L = k => LBL[k]?.[S.lang] ?? k;
+const L = k => lbl(k, S.lang);
 function setMic(m) { S.mic = m; $('#mic').dataset.state = m; }
 const caption = s => { $('#caption').textContent = s; };
 const heard = s => { $('#heard').textContent = s ? '🗣 ' + s : ''; };
@@ -37,9 +37,11 @@ function showReceipt(text) {
   a.textContent = '🟢 ' + L('whatsapp');
   return a.href;
 }
+const panelLangs = () => panel(`<div class="choices langs">${Object.entries(LANGS).map(([k, n]) => btn({ setlang: k }, n, k === S.lang ? 'on' : '')).join('')}</div>`);
 function renderLang() {
   document.documentElement.lang = S.lang;
-  document.querySelectorAll('[data-lang]').forEach(b => b.classList.toggle('on', b.dataset.lang === S.lang));
+  $('#langBtn').textContent = '🌐 ' + LANGS[S.lang];
+  if ($('#profiles') && !$('#profiles').hidden) renderProfiles();
   if ($('.tiles')) panelTiles();
   if (!S.busy) caption(t('homeCap', S.lang));
 }
@@ -49,6 +51,14 @@ $('#panel').addEventListener('click', e => {
   if (!b) return;
   const d = b.dataset;
   if (d.task) { if (!deliver({ choice: d.task }) && !S.busy) start(null, d.task); return; }
+  if (d.setlang) {
+    S.lang = d.setlang; S.locked = true;
+    if (beforeLangs != null) { panel(beforeLangs); beforeLangs = null; }
+    renderLang();
+    if (!deliver({ cmd: 'langpick' }) && !S.busy) panelTiles();
+    return;
+  }
+  if (d.forgetp != null) return forgetProfile(+d.forgetp);
   if (d.yes) return deliver({ yes: true });
   if (d.no) return deliver({ no: true });
   if (d.choice) return deliver({ choice: d.choice });
@@ -59,10 +69,12 @@ $('#panel').addEventListener('click', e => {
     $('#padOut').textContent = pad;
   }
 });
-document.querySelectorAll('[data-lang]').forEach(b => b.onclick = () => {
-  S.lang = b.dataset.lang; S.locked = true; renderLang();
-  deliver({ cmd: 'repeat' });
-});
+let beforeLangs = null;
+$('#langBtn').onclick = () => {
+  if ($('.langs')) { panel(beforeLangs ?? ''); beforeLangs = null; return; }
+  beforeLangs = $('#panel').innerHTML;
+  panelLangs();
+};
 
 // ---------- speaking ----------
 let speakTok = null;
@@ -71,7 +83,7 @@ function speak(text) {
   return new Promise(res => {
     const tok = speakTok = { done: false };
     const rate = S.slow ? 0.75 : 0.9;
-    const finish = () => { if (!tok.done) { tok.done = true; clearTimeout(tok.timer); res(); } };
+    const finish = () => { if (!tok.done) { tok.done = true; clearTimeout(tok.timer); stopVad(); res(); } };
     tok.finish = finish;
     if (!window.speechSynthesis || !text.trim()) return finish();
     if (speechSynthesis.speaking) speechSynthesis.cancel();
@@ -86,15 +98,55 @@ function speak(text) {
       u.lang = BCP[S.lang]; u.rate = rate;
       if (voice) u.voice = voice;
       u.onend = u.onerror = next;
+      if (i === 1) u.onstart = () => markTurn('speak');
       keep.push(u); if (keep.length > 20) keep.shift(); // Chrome drops onend if the utterance is GC'd
       speechSynthesis.speak(u);
     };
     tok.timer = setTimeout(finish, 4000 + text.length * 180 / rate); // onend sometimes never fires
     next();
+    startVad(tok);
   });
 }
 function bargeIn() { window.speechSynthesis?.cancel(); speakTok?.finish(); }
 
+// Voice barge-in: while BolKaro talks, watch the mic (echo-cancelled). Sustained speech louder than
+// the echo baseline stops the voice at once, and listening starts immediately.
+let vad = null;
+async function startVad(tok) {
+  if (!S.vadOn || S.denied || !SR || !navigator.mediaDevices) return;
+  try {
+    const st = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    if (tok.done) { st.getTracks().forEach(x => x.stop()); return; }
+    const ac = new AudioContext(), an = ac.createAnalyser();
+    ac.createMediaStreamSource(st).connect(an);
+    const buf = new Float32Array(an.fftSize), t0 = performance.now();
+    let echo = 0, hot = 0;
+    stopVad();
+    vad = { st, ac, timer: setInterval(() => {
+      an.getFloatTimeDomainData(buf);
+      const rms = Math.sqrt(buf.reduce((a, x) => a + x * x, 0) / buf.length);
+      if (performance.now() - t0 < 350) { echo = Math.max(echo, rms); return; } // learn how loud our own voice leaks back
+      hot = rms > Math.max(0.05, echo * 2.2, S.floor * 4) ? hot + 1 : 0;
+      if (hot >= 5) { latLog(`✋ barge-in (rms ${rms.toFixed(3)}, echo ${echo.toFixed(3)})`); S.barged = true; bargeIn(); }
+    }, 50) };
+  } catch {}
+}
+function stopVad() {
+  if (!vad) return;
+  clearInterval(vad.timer); vad.st.getTracks().forEach(x => x.stop()); vad.ac.close().catch(() => {}); vad = null;
+}
+
+// ---------- latency log ----------
+function latLog(s) { const el = $('#lat'); el.textContent = (s + '\n' + el.textContent).slice(0, 2000); }
+function markTurn(ev) {
+  const T = S.turn;
+  if (!T || T.done) return;
+  T.done = true;
+  const now = performance.now();
+  latLog(`⏱ ${Math.round(now - T.spoke)}ms user stopped → reply audio  (endpoint ${Math.round(T.got - T.spoke)}ms${T.brain ? `, brain ${Math.round(T.brain)}ms` : ''})`);
+}
+
+async function sayText(text) { caption(text); setMic('speak'); await speak(text); }
 async function say(key, p = {}, sp = null) {
   caption(t(key, S.lang, p));
   setMic('speak');
@@ -114,24 +166,35 @@ function deliver(x) {
   return true;
 }
 function stopRec() { if (rec) { rec.onend = null; try { rec.abort(); } catch {} rec = null; } }
+// We decide when the user has finished (not the browser): 0.8s of quiet normally, 1.3s while
+// numbers are being read, 2.2s in slow mode. 8s with no speech at all = silence.
+const endMs = () => (S.slow ? 2200 : S.numeric ? 1300 : 800);
 function startRec() {
   if (!pendingRes || rec) return;
-  rec = new SR();
-  rec.lang = BCP[S.lang]; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
-  let final = '', conf = 0;
+  const r0 = rec = new SR();
+  rec.lang = BCP[S.lang]; rec.interimResults = true; rec.continuous = true; rec.maxAlternatives = 1;
+  let finals = [], interim = '', conf = 0, last = 0, timer = setTimeout(() => r0.stop(), 8000);
   rec.onresult = e => {
-    let interim = '';
-    for (let i = e.resultIndex; i < e.results.length; i++) {
-      const r = e.results[i];
-      if (r.isFinal) { final += r[0].transcript; conf = r[0].confidence; } else interim += r[0].transcript;
+    finals = []; interim = '';
+    for (let i = 0; i < e.results.length; i++) {
+      const r = e.results[i], tx = r[0].transcript.trim();
+      if (!r.isFinal) { interim = tx; continue; }
+      // Android repeats earlier finals cumulatively; keep only the longest version.
+      if (finals.length && tx.startsWith(finals.at(-1))) finals[finals.length - 1] = tx; else finals.push(tx);
+      conf = r[0].confidence;
     }
-    heard(final || interim);
+    heard([...finals, interim].join(' '));
+    last = performance.now();
+    clearTimeout(timer);
+    timer = setTimeout(() => r0.stop(), endMs());
   };
   rec.onerror = e => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') S.denied = true; };
   rec.onend = () => {
+    clearTimeout(timer);
     rec = null;
-    const text = final.trim();
-    deliver(text ? { text, conf } : S.denied ? { denied: true } : { silence: true });
+    const text = [...finals, interim].join(' ').trim();
+    if (text) S.turn = { spoke: last, got: performance.now(), brain: 0 };
+    deliver(text ? { text, conf, sr: true } : S.denied ? { denied: true } : { silence: true });
   };
   try { rec.start(); } catch { rec = null; deliver({ silence: true }); }
 }
@@ -142,7 +205,8 @@ function hear(ctx) {
     navigator.vibrate?.(40);
     if (ctx) logStt(ctx);
     if (S.inbox.length) return deliver(S.inbox.shift());
-    if (SR && !S.denied) setTimeout(startRec, 150);
+    if (SR && !S.denied) setTimeout(startRec, S.barged ? 0 : 120);
+    S.barged = false;
   });
 }
 const waitTap = () => { setMic('idle'); return new Promise(r => { resumeRes = r; }); };
@@ -154,7 +218,9 @@ async function ask(key, p = {}, o = {}) {
   await prompt();
   for (;;) {
     if (S.queued) { const c = S.queued; S.queued = null; return { cmd: c }; }
+    S.numeric = !!o.numeric;
     const r = await hear({ field: o.field || key, options: o.options, lang: BCP[S.lang] });
+    if (!r.sr && !r.silence) S.turn = { spoke: performance.now(), got: performance.now(), brain: 0 }; // typed / tapped turns
     if (r.silence) {
       if (++silent === 1) { await say('listening'); continue; }
       await say('idle'); await waitTap(); silent = 0; await prompt(); continue;
@@ -167,6 +233,8 @@ async function ask(key, p = {}, o = {}) {
     if (c === 'repeat') { await prompt(); continue; }
     if (c === 'pause') { await say('paused'); await waitTap(); await prompt(); continue; }
     if (c === 'slow') { S.slow = S.chunk = true; $('#slow').checked = true; await say('slowOn'); await prompt(); continue; }
+    if (c === 'langpick') { if (o.langpick) return { cmd: c }; c = 'repeat'; }
+    if (c === 'profile_show' || c === 'profile_delete') { await profileCmd(c); await prompt(); continue; }
     if (c === 'cancel') throw new Cancel();
     if (c) return { cmd: c };
     return r;
@@ -174,6 +242,14 @@ async function ask(key, p = {}, o = {}) {
 }
 const cmdOut = r => (r.cmd === 'back' ? BACK : r.cmd);
 const yn = r => (r.yes ? 'yes' : r.no ? 'no' : N.yesNo(r.text || ''));
+// Rules first (instant); the brain only when the rules cannot tell. Returns 'yes' | 'no' | {edit} | null.
+async function ynB(r) {
+  const a = yn(r);
+  if (a || !r.text) return a;
+  const j = await brain('extract', { field: 'confirm', text: r.text, lang: S.lang });
+  if (j?.edit) return { edit: j.edit };
+  return j?.value === 'yes' || j?.value === 'no' ? j.value : null;
+}
 
 $('#mic').onclick = () => {
   if (S.mic === 'speak') return bargeIn();
@@ -244,12 +320,35 @@ function showSms(text) {
 
 // ---------- privacy log (what an LLM would see) ----------
 const llmLog = [];
-function llm(task, text, context) { llmLog.push({ task, text: N.redact(text), context }); renderLog(); }
+let BRAIN = false;
+fetch('api/health').then(r => (r.ok ? r.json() : null)).then(h => {
+  BRAIN = !!h?.brain;
+  $('#brainState').textContent = BRAIN ? `🧠 Brain: Groq ${h.fast} / ${h.smart}` : '🧠 Brain: key not set — on-device rules';
+}).catch(() => { $('#brainState').textContent = '🧠 Brain: no server — on-device rules'; });
+// Everything sent is redacted first; numeric fields never come here at all.
+async function brain(task, payload) {
+  const safe = { ...payload };
+  if (safe.text != null) safe.text = N.redact(safe.text);
+  llmLog.push({ task, ...safe, sent: BRAIN });
+  renderLog();
+  if (!BRAIN) return null;
+  setMic('think');
+  const t0 = performance.now();
+  try {
+    const r = await fetch('api/brain', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ task, payload: safe }),
+      signal: AbortSignal.timeout(task === 'answer' ? 7000 : 4000) });
+    if (!r.ok) return null;
+    const j = await r.json(), ms = performance.now() - t0;
+    if (S.turn) S.turn.brain += ms;
+    latLog(`🧠 ${task} ${Math.round(ms)}ms (${j.model})`);
+    return j;
+  } catch { return null; }
+}
 function bypass(field) { llmLog.push({ bypass: field, value: `[${field.toUpperCase()}]`, note: 'parsed on-device, LLM not called' }); renderLog(); }
 function renderLog() {
-  const sent = llmLog.filter(x => !x.bypass);
+  const sent = llmLog.filter(x => !x.bypass && x.sent);
   const leaks = sent.filter(x => /\d{4,}/.test(JSON.stringify(x))).length;
-  $('#leaks').textContent = `LLM requests: ${sent.length} · raw sensitive digits sent: ${leaks} ${leaks ? '❌' : '✅'}`;
+  $('#leaks').textContent = `LLM requests sent: ${sent.length} · raw sensitive digits sent: ${leaks} ${leaks ? '❌' : '✅'}`;
   $('#log').textContent = llmLog.slice(-30).map(x => JSON.stringify(x)).join('\n');
 }
 const sttLog = [];
@@ -272,6 +371,7 @@ async function noisy() {
     st.getTracks().forEach(x => x.stop());
     ac.close();
     const rms = Math.sqrt(sum / n);
+    S.floor = rms;
     $('#rms').textContent = `mic RMS ${rms.toFixed(3)} (noisy > ${NOISE_RMS})`;
     return rms > NOISE_RMS;
   } catch { return false; }
@@ -296,23 +396,56 @@ async function cryptoKey() {
   if (!k) { k = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']); await kv('key', k); }
   return k;
 }
-async function saveProfile(p) {
+// Memory = a list of people (self, mother, ...). Only name, address, DOB, gender and mobile; never Aadhaar or account.
+async function saveProfiles(list) {
+  if (!list.length) return kv('profiles', null);
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await cryptoKey(), new TextEncoder().encode(JSON.stringify(p)));
-  await kv('profile', { iv, ct });
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await cryptoKey(), new TextEncoder().encode(JSON.stringify(list)));
+  await kv('profiles', { iv, ct });
 }
-async function loadProfile() {
+async function loadProfiles() {
   try {
-    const r = await kv('profile');
-    if (!r) return null;
+    const r = await kv('profiles');
+    if (!r) return [];
     return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: r.iv }, await cryptoKey(), r.ct)));
-  } catch { return null; }
+  } catch { return []; }
+}
+const profLabel = p => [p.name?.cap || p.mobile?.cap, p.district?.cap].filter(Boolean).join(', ');
+async function renderProfiles() {
+  const list = await loadProfiles(), box = $('#profList');
+  $('#profTitle').textContent = '👤 ' + L('profiles');
+  box.replaceChildren(...(list.length ? list.map((p, i) => {
+    const d = document.createElement('div');
+    d.className = 'prof';
+    const rows = [['name', p.name?.cap], ['relName', p.relName?.cap], ['dob', p.dob?.val], ['mobile', p.mobile?.cap],
+      ['district', [p.village?.cap, p.district?.cap, p.state?.cap].filter(Boolean).join(', ')]].filter(([, v]) => v);
+    d.innerHTML = rows.map(([k]) => `<div><small>${L(k)}</small><b></b></div>`).join('') + btn({ forgetp: i }, '🗑 ' + L('forget'), 'del');
+    d.querySelectorAll('b').forEach((b, j) => { b.textContent = rows[j][1]; });
+    return d;
+  }) : [Object.assign(document.createElement('p'), { textContent: t('profileNone', S.lang) })]));
+}
+async function forgetProfile(i) {
+  const list = await loadProfiles();
+  list.splice(i, 1);
+  await saveProfiles(list);
+  renderProfiles();
+}
+async function profileCmd(c) {
+  const list = await loadProfiles();
+  $('#profiles').hidden = false;
+  await renderProfiles();
+  if (c === 'profile_show') return list.length ? say('profileShow', { list: list.map(profLabel).join('; ') }) : say('profileNone');
+  if (!list.length) return say('profileNone');
+  panelYesNo();
+  const r = await ask('profileDelConfirm');
+  panelClear();
+  if (!r.cmd && (await ynB(r)) === 'yes') { await saveProfiles([]); await renderProfiles(); await say('profileDeleted'); }
 }
 
 // ---------- formatting ----------
 const spaced = (d, g) => { const o = []; for (let i = 0; i < d.length; i += g) o.push([...d.slice(i, i + g)].join(' ')); return o.join(', '); };
 const showMobile = d => ({ cap: d.slice(0, 5) + '-' + d.slice(5), sp: spaced(d, 5) });
-const dateCap = (d, m, y) => `${d} ${MONTH[S.lang][m - 1]} ${y}`;
+const dateCap = (d, m, y) => `${d} ${month(S.lang, m - 1)} ${y}`;
 const fromVal = s => { const [d, m, y] = s.split(/[/-]/).map(Number); return dateCap(d, m, y); };
 const spId = id => id.split('-').map(x => [...x].join(' ')).join(', ');
 
@@ -329,7 +462,6 @@ function parse(f, r, opts) {
       return { val: d, ...(f.show ? f.show(d) : {}) };
     }
     case 'text': {
-      bypass(f.id);
       const v = N.cleanName(text);
       return v ? { val: v, cap: v } : { err: 'errName' };
     }
@@ -346,12 +478,10 @@ function parse(f, r, opts) {
     }
     case 'choice': {
       if (r.choice) return { val: r.choice, cap: r.choice };
-      llm('match_option', text, { field: f.id, options: opts });
       const m = N.matchOption(text, opts);
       return m.value ? { val: m.value, cap: m.value } : m.ambiguous ? { amb: m.ambiguous } : { err: 'errChoice' };
     }
     case 'bank': {
-      llm('match_bank', text, { field: 'bank' });
       const b = r.choice ? N.BANKS.find(x => x.ifsc === r.choice) : N.findBank(text);
       return b ? { val: b.ifsc, bank: b } : { err: 'errBank' };
     }
@@ -363,7 +493,8 @@ async function confirm(key, p, sp) {
     panelYesNo();
     const r = await ask(key, p, { sp });
     if (r.cmd) return r;
-    const a = yn(r);
+    const a = await ynB(r);
+    if (a?.edit) return { cmd: a };
     if (a) { panelClear(); return a; }
     await say('yesNoAgain');
   }
@@ -381,11 +512,21 @@ async function askField(f, c) {
     else if (f.kind === 'digits' && tries >= 2) panelKeypad();
     else if (tries === 0) panelClear();
 
-    const r = f.kind === 'digits' && f.len && (S.chunk || tries === 1) ? await chunked(f) : await ask(f.ask, {}, { field: f.id, options: opts });
+    const r = f.kind === 'digits' && f.len && (S.chunk || tries === 1) ? await chunked(f) : await ask(f.ask, {}, { field: f.id, options: opts, numeric: f.kind === 'digits' || f.kind === 'dob' });
     if (r.cmd) return cmdOut(r);
     if (r.text && r.conf > 0 && r.conf < 0.7 && !f.confirm) { tries++; await say('lowConf'); continue; }
 
     let res = parse(f, r, opts);
+    // Names in long sentences or other scripts, and options the fuzzy matcher missed: ask the brain.
+    const wordy = f.kind === 'text' && (r.text || '').split(/\s+/).length > 3;
+    const otherScript = f.kind === 'text' && !['hi', 'ta', 'en'].includes(S.lang);
+    if (BRAIN && r.text && (res.err || wordy || otherScript) && ['text', 'choice', 'gender', 'bank'].includes(f.kind)) {
+      const options = f.kind === 'gender' ? ['Female', 'Male', 'Other'] : f.kind === 'bank' ? N.BANKS.map(b => `${b.bank} ${b.branch}`) : opts;
+      const j = await brain('extract', { field: f.id, options, text: r.text, lang: S.lang });
+      const v = typeof j?.value === 'string' ? j.value.trim() : '';
+      if (v && f.kind === 'text') res = { val: v, cap: v };
+      else if (v && options?.includes(v)) res = f.kind === 'bank' ? parse(f, { choice: N.BANKS.find(b => `${b.bank} ${b.branch}` === v).ifsc }) : f.kind === 'gender' ? { val: v, cap: L(v) } : { val: v, cap: v };
+    }
     if (res.amb) {
       panelChoices(res.amb.map(v => ({ v, label: v })));
       const r2 = await ask('choose2', { a: res.amb[0], b: res.amb[1] }, { field: f.id, options: res.amb });
@@ -423,7 +564,7 @@ async function chunked(f) {
   await say(f.ask);
   while (acc.length < f.len) {
     const left = f.len - acc.length, k = Math.min(4, left);
-    const r = await ask(!acc ? 'chunkFirst' : left <= 4 ? 'chunkLast' : 'chunkNext', { k }, { field: f.id, options: [`${k} digits`] });
+    const r = await ask(!acc ? 'chunkFirst' : left <= 4 ? 'chunkLast' : 'chunkNext', { k }, { field: f.id, options: [`${k} digits`], numeric: true });
     if (r.cmd || r.keys) return r;
     bypass(f.id);
     const d = N.extractDigits(r.text || '');
@@ -530,7 +671,8 @@ async function whichField(group) {
     panelChoices(group.map(id => ({ v: id, label: L(id) })));
     const r = await ask('whatWrong');
     if (r.cmd) return cmdOut(r);
-    const f = r.choice || N.fieldFromText(r.text || '');
+    let f = r.choice || N.fieldFromText(r.text || '');
+    if (!f && r.text) f = (await brain('extract', { field: 'confirm', text: r.text + ' (galat hai)', lang: S.lang }))?.edit;
     if (f && (PF[f] || f === 'captcha')) { panelClear(); return { edit: f }; }
     await say('errChoice');
   }
@@ -541,7 +683,8 @@ async function readback(c, key, group) {
     panelYesNo();
     const r = await ask(key, p, { sp });
     if (r.cmd) return cmdOut(r);
-    const a = yn(r);
+    const a = await ynB(r);
+    if (a?.edit) { panelClear(); return a; }
     if (a === 'yes') { panelClear(); return; }
     if (a === 'no') return whichField(group);
     await say('yesNoAgain');
@@ -555,7 +698,7 @@ async function captchaStep() {
   for (;;) {
     const img = `<img class="capimg" alt="code" src="${cv.toDataURL()}">`;
     if (tries >= 2) panelKeypad(img); else panel(img);
-    const r = await ask('askCaptcha', {}, { field: 'captcha', options: ['5 digits'] });
+    const r = await ask('askCaptcha', {}, { field: 'captcha', options: ['5 digits'], numeric: true });
     if (r.cmd) return cmdOut(r);
     if (r.text && N.wantsAudio(r.text)) { click('p-cap-audio'); setMic('think'); await waitMsg('captcha-audio-done', 15000); continue; }
     const v = r.keys || N.extractDigits(r.text || '');
@@ -570,7 +713,8 @@ async function submitStep(c) {
     const r = await ask('final');
     if (r.cmd) return cmdOut(r);
     if (r.yes || (r.text && N.strictSubmit(r.text))) break; // explicit "haan, bhejo" / "aamaam" / ✓ only
-    const a = yn(r);
+    const a = await ynB(r);
+    if (a?.edit) return a;
     if (a === 'no') return whichField(Object.keys(PF).filter(k => k !== 'account2'));
     await say(a === 'yes' ? 'sayBhejo' : 'yesNoAgain');
   }
@@ -612,28 +756,43 @@ async function offerShare(text) {
   panelYesNo();
   const r = await ask('share');
   panelClear();
-  if (!r.cmd && yn(r) === 'yes' && !window.open(url, '_blank')) await say('shareTap');
+  if (!r.cmd && (await ynB(r)) === 'yes' && !window.open(url, '_blank')) await say('shareTap');
 }
 async function offerSave(c, data, key) {
   if (c.usedProfile) return;
   panelYesNo();
   const r = await ask(key);
   panelClear();
-  if (!r.cmd && yn(r) === 'yes') { await saveProfile({ ...(await loadProfile()), ...data }); await say('saved'); }
+  if (r.cmd || (await ynB(r)) !== 'yes') return;
+  const list = await loadProfiles();
+  // same person (by name, or by mobile for Kisan) is updated, anyone else is added
+  const i = list.findIndex(p => (data.name && p.name?.val === data.name.val) || (!data.name && p.mobile?.val === data.mobile?.val));
+  if (i >= 0) list[i] = { ...list[i], ...data }; else if (!data.name && list.length === 1 && !list[0].mobile) list[0].mobile = data.mobile; else list.push(data);
+  await saveProfiles(list);
+  await say(data.name ? 'savedAs' : 'saved', { name: data.name?.cap });
 }
 async function usePrior(c, task) {
-  const pr = await loadProfile();
+  const ids0 = task === 'pension' ? ['name', 'relName', 'dob', 'gender', 'mobile', ...ADDR] : ['mobile'];
+  const list = (await loadProfiles()).filter(p => (task === 'pension' ? p.name : p.mobile));
+  if (!list.length) return;
+  let pr = null;
+  if (list.length === 1) {
+    panelYesNo();
+    const r = task === 'pension' ? await ask('useProfile', { name: list[0].name.cap, district: list[0].district?.cap || '' })
+      : await ask('useMobile', { v: list[0].mobile.cap }, { sp: { v: list[0].mobile.sp } });
+    panelClear();
+    if (!r.cmd && (await ynB(r)) === 'yes') pr = list[0];
+  } else {
+    const names = list.map(profLabel);
+    panelChoices([...names.map((n, i) => ({ v: 'p' + i, label: n })), { v: 'new', label: '➕ ' + L('newPerson') }]);
+    const r = await ask('whoFor', { list: names.join(', ') });
+    panelClear();
+    if (r.choice) pr = list[+r.choice.slice(1)] || null;
+    else if (r.text) { const m = N.matchOption(r.text, names); pr = m.value ? list[names.indexOf(m.value)] : null; }
+  }
   if (!pr) return;
-  const ids = task === 'pension' && pr.name ? ['name', 'relName', 'dob', 'gender', 'mobile', ...ADDR].filter(k => pr[k]) : pr.mobile ? ['mobile'] : [];
-  if (!ids.length) return;
-  panelYesNo();
-  const r = ids.length > 1
-    ? await ask('useProfile', { name: pr.name.cap, district: pr.district?.cap || '' })
-    : await ask('useMobile', { v: pr.mobile.cap }, { sp: { v: pr.mobile.sp } });
-  panelClear();
-  if (r.cmd || yn(r) !== 'yes') return;
   const fields = task === 'kisan' ? KF : PF;
-  for (const id of ids) { fill(fields[id].el, pr[id].val); c.v[id] = pr[id]; c.pre.add(id); }
+  for (const id of ids0.filter(k => pr[k])) { fill(fields[id].el, pr[id].val); c.v[id] = pr[id]; c.pre.add(id); }
   c.usedProfile = true;
 }
 
@@ -649,25 +808,47 @@ async function runTask(task) {
   await runSteps(task === 'kisan' ? KISAN : PENSION, c);
 }
 
+// Understand a free utterance: brain when available (handles any language and questions), else rules.
+async function route(text) {
+  const script = N.detectLang(text);
+  const j = await brain('route', { text });
+  if (!S.locked) {
+    // A distinct script decides (Tamil, Telugu...). Devanagari or Latin text is ambiguous (Hindi/Marathi/English), so trust the brain there.
+    S.lang = !['hi', 'en'].includes(script) ? script : BCP[j?.lang] ? j.lang : script;
+    S.locked = true;
+    renderLang();
+  }
+  const intent = j?.intent || N.intent(text);
+  if (intent === 'kisan' || intent === 'pension') return intent;
+  if (intent === 'profile_show' || intent === 'profile_delete') { await profileCmd(intent); return null; }
+  if (intent === 'question' && BRAIN) {
+    const a = await brain('answer', { text, lang: S.lang });
+    if (a?.answer) { await sayText(a.answer); return null; }
+  }
+  if (j && intent === 'other') await say('brainOff');
+  return null;
+}
+
 async function start(text, task) {
   if (S.busy) return;
   S.busy = true;
   try {
     if (!task) {
       if (!text && !S.locked) {
-        panelTiles();
-        const r = await ask('greet');
+        panelLangs();
+        const r = await ask('greet', {}, { langpick: true });
         task = r.choice; text = r.text;
       }
-      if (text && !S.locked) { S.lang = N.detectLang(text); S.locked = true; renderLang(); }
-      if (text) { llm('intent', text, { screen: 'home', tasks: ['kisan_status', 'pension_form'] }); task = N.intent(text); }
       for (let n = 0; !task; n++) {
+        if (text) task = await route(text);
+        if (task || n > 3) break;
+        text = null;
         panelTiles();
         const r = await ask(n ? 'menuRetry' : 'menu');
-        if (r.choice) task = r.choice;
-        else if (r.text) { llm('intent', r.text, { screen: 'menu', tasks: ['kisan_status', 'pension_form'] }); task = N.intent(r.text); }
+        task = r.choice; text = r.text;
       }
     }
+    if (!task) return;
     await runTask(task);
     await say('anythingElse');
   } catch (e) {
@@ -688,7 +869,10 @@ $('#logo').onclick = () => { if (++taps >= 3) { drawer.hidden = !drawer.hidden; 
 if (new URLSearchParams(location.search).has('demo') || !SR) drawer.hidden = false;
 $('#noise').onchange = e => { S.noiseSim = e.target.checked; };
 $('#slow').onchange = e => { S.slow = S.chunk = e.target.checked; };
-$('#forget').onclick = async () => { await kv('profile', null); $('#forget').textContent = 'Forgotten ✓'; };
+$('#forget').onclick = async () => { await saveProfiles([]); renderProfiles(); $('#forget').textContent = 'Forgotten ✓'; };
+$('#bargeOn').onchange = e => { S.vadOn = e.target.checked; };
+$('#profBtn').onclick = () => { const p = $('#profiles'); p.hidden = !p.hidden; if (!p.hidden) renderProfiles(); };
+$('#profClose').onclick = () => { $('#profiles').hidden = true; };
 $('#typed').onsubmit = e => {
   e.preventDefault();
   const v = $('#typedIn').value.trim();

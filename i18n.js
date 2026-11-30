@@ -1,3 +1,5 @@
+import { EXTRA } from './i18n.extra.js';
+
 // Every spoken line, in Hindi / Tamil / English. {x} = parameter.
 // A key ending in _say overrides what is spoken (caption stays as the base key).
 export const STR = {
@@ -77,6 +79,14 @@ export const STR = {
   final: { hi: 'सब जानकारी जमा कर दूँ? भेजने के लिए "हाँ, भेजो" बोलिए या हरा ✓ बटन दबाइए।', ta: 'எல்லா விவரங்களையும் சமர்ப்பிக்கட்டுமா? அனுப்ப "ஆமாம்" சொல்லுங்க அல்லது பச்சை ✓ பட்டனை அழுத்துங்க.', en: 'Shall I submit the application? Say "yes, send it" or tap the green ✓ button.' },
   sayBhejo: { hi: 'पक्का करने के लिए "हाँ, भेजो" बोलिए।', ta: 'உறுதி செய்ய "ஆமாம், அனுப்பு" சொல்லுங்க.', en: 'To confirm, please say "yes, send it".' },
   submitted: { hi: 'आवेदन जमा हो गया! आपकी आवेदन संख्या है {id}। फिर से सुनिए: {id}।', ta: 'விண்ணப்பம் சமர்ப்பிக்கப்பட்டது! உங்க விண்ணப்ப எண் {id}. மறுபடியும்: {id}.', en: 'Application submitted! Your application ID is {id}. Once more: {id}.' },
+  langPick: { hi: 'अपनी भाषा चुनिए, या बोलिए।', ta: 'உங்க மொழியைத் தேர்ந்தெடுங்க, அல்லது பேசுங்க.', en: 'Choose your language, or just speak.' },
+  whoFor: { hi: 'यह किसके लिए है? {list}। नाम बोलिए, या नया बोलिए।', ta: 'இது யாருக்காக? {list}. பெயரைச் சொல்லுங்க, அல்லது புதியது என்று சொல்லுங்க.', en: 'Who is this for? {list}. Say the name, or say new.' },
+  profileShow: { hi: 'मुझे यह याद है: {list}। मिटाना हो तो बोलिए, प्रोफ़ाइल मिटाओ।', ta: 'எனக்கு நினைவில் இருப்பது: {list}. அழிக்க வேண்டுமென்றால், ப்ரொஃபைல் அழி என்று சொல்லுங்க.', en: 'I remember: {list}. To erase it, say delete my profile.' },
+  profileNone: { hi: 'अभी मुझे आपकी कोई जानकारी याद नहीं है।', ta: 'இப்போது உங்க விவரம் எதுவும் நினைவில் இல்லை.', en: "I don't remember any of your details right now." },
+  profileDelConfirm: { hi: 'आपकी सारी सेव जानकारी मिटा दूँ?', ta: 'சேமித்த எல்லா விவரங்களையும் அழிக்கட்டுமா?', en: 'Shall I erase all your saved details?' },
+  profileDeleted: { hi: 'सब मिटा दिया। अब कुछ भी याद नहीं है।', ta: 'எல்லாம் அழிச்சிட்டேன். இனி எதுவும் நினைவில் இல்லை.', en: 'Erased. I no longer remember anything.' },
+  savedAs: { hi: '{name} के नाम से याद रख लिया।', ta: '{name} பெயரில் நினைவில் வைத்தேன்.', en: 'Saved as {name}.' },
+  brainOff: { hi: 'अभी मैं सिर्फ़ किसान किस्त और पेंशन फॉर्म में मदद कर सकता हूँ।', ta: 'இப்போது கிசான் பணம், பென்ஷன் ஃபார்ம் மட்டும் உதவ முடியும்.', en: 'Right now I can only help with Kisan status and the pension form.' },
   portalErr: { hi: 'पोर्टल ने गलती बताई: {e}', ta: 'போர்ட்டல் சொன்ன பிழை: {e}', en: 'The portal reported: {e}' },
 };
 
@@ -100,6 +110,9 @@ export const LBL = {
   Other: { hi: 'अन्य', ta: 'மற்றவர்', en: 'Other' },
   yes: { hi: 'हाँ', ta: 'ஆமாம்', en: 'Yes' },
   no: { hi: 'नहीं', ta: 'இல்லை', en: 'No' },
+  newPerson: { hi: 'नया व्यक्ति', ta: 'புதியவர்', en: 'New person' },
+  profiles: { hi: 'मेरी जानकारी', ta: 'என் விவரங்கள்', en: 'My details' },
+  forget: { hi: 'मिटाओ', ta: 'அழி', en: 'Delete' },
   whatsapp: { hi: 'व्हाट्सऐप पर भेजें', ta: 'வாட்ஸ்அப்பில் அனுப்பு', en: 'Share on WhatsApp' },
 };
 
@@ -109,8 +122,13 @@ export const MONTH = {
   en: 'January February March April May June July August September October November December'.split(' '),
 };
 
+// Hindi, Tamil, English are hand-written; the other languages come from i18n.extra.js.
+export const LANGS = { hi: 'हिंदी', ta: 'தமிழ்', te: 'తెలుగు', bn: 'বাংলা', mr: 'मराठी', gu: 'ગુજરાતી', kn: 'ಕನ್ನಡ', ml: 'മലയാളം', pa: 'ਪੰਜਾਬੀ', en: 'English' };
+
 export function t(k, lang, p = {}) {
   const e = STR[k];
   if (!e) return k;
-  return (e[lang] ?? e.en).replace(/\{(\w+)\}/g, (_, x) => p[x] ?? '');
+  return (e[lang] ?? EXTRA[lang]?.STR[k] ?? e.en).replace(/\{(\w+)\}/g, (_, x) => p[x] ?? '');
 }
+export const lbl = (k, lang) => LBL[k]?.[lang] ?? EXTRA[lang]?.LBL[k] ?? LBL[k]?.en ?? k;
+export const month = (lang, i) => MONTH[lang]?.[i] ?? EXTRA[lang]?.MONTH[i] ?? MONTH.en[i];

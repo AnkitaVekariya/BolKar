@@ -16,9 +16,19 @@
   .app { display: grid; grid-template-rows: auto 45fr 55fr; height: 100dvh; max-width: 480px; margin: 0 auto; background: #fff; box-shadow: 0 0 24px rgba(0,0,0,.12) }
   header { display: flex; align-items: center; justify-content: space-between; padding: 6px 10px; padding-top: max(6px, env(safe-area-inset-top)); background: var(--idle); color: #fff }
   #logo { font-weight: 800; font-size: 18px; background: none; border: 0; color: inherit; padding: 4px; cursor: pointer }
-  .langs { display: flex; gap: 4px }
-  .langs button { min-width: 44px; min-height: 36px; border: 2px solid rgba(255,255,255,.6); background: transparent; color: #fff; border-radius: 18px; font-size: 15px; font-weight: 700 }
-  .langs button.on { background: #fff; color: var(--idle); border-color: #fff }
+  .hbtns { display: flex; gap: 6px }
+  .hbtns button { min-width: 44px; min-height: 38px; border: 2px solid rgba(255,255,255,.7); background: transparent; color: #fff; border-radius: 19px; font-size: 15px; font-weight: 700; padding: 0 10px; cursor: pointer }
+  .choices.langs { gap: 6px }
+  .choices.langs button { flex: 1 1 22%; min-height: 46px; font-size: 17px !important; padding: 0 4px }
+  .choices button.on { background: var(--idle); color: #fff }
+  #profiles { position: fixed; inset: 0; z-index: 22; background: rgba(0,0,0,.35); display: flex; align-items: flex-end; justify-content: center }
+  #profiles .sheet { background: #fff; width: min(480px, 100%); max-height: 75vh; overflow-y: auto; border-radius: 18px 18px 0 0; padding: 14px 16px calc(16px + env(safe-area-inset-bottom)) }
+  #profiles h2 { margin: 0 0 10px; font-size: 21px; display: flex; justify-content: space-between; align-items: center }
+  #profiles h2 button { font-size: 22px; border: 0; background: none; cursor: pointer; min-width: 44px; min-height: 44px }
+  .prof { border: 2px solid var(--line); border-radius: 14px; padding: 10px 12px; margin-bottom: 10px; font-size: 18px }
+  .prof div { display: flex; flex-direction: column; margin-bottom: 6px }
+  .prof small { color: var(--muted); font-size: 14px }
+  .prof .del { font: inherit; font-size: 16px; min-height: 44px; padding: 0 14px; border-radius: 10px; border: 2px solid #c62828; color: #c62828; background: #fff; cursor: pointer }
   #portal { width: 100%; height: 100%; border: 0; border-bottom: 3px solid var(--line); background: #f4f6f8 }
   .deck { display: flex; flex-direction: column; min-height: 0; padding: 10px 14px 12px; padding-bottom: max(12px, env(safe-area-inset-bottom)) }
   #caption { font-size: 23px; line-height: 1.35; font-weight: 600; white-space: pre-line; min-height: 2.7em; overflow-y: auto; max-height: 40% }
@@ -66,10 +76,9 @@
 <div class="app">
   <header>
     <button id="logo" aria-label="BolKaro">🎙️ बोलकरो</button>
-    <div class="langs" role="group" aria-label="Language">
-      <button data-lang="hi" aria-label="Hindi">हिं</button>
-      <button data-lang="ta" aria-label="Tamil">த</button>
-      <button data-lang="en" aria-label="English">En</button>
+    <div class="hbtns">
+      <button id="langBtn" aria-label="Language">🌐 हिंदी</button>
+      <button id="profBtn" aria-label="My details">👤</button>
     </div>
   </header>
   <iframe id="portal" title="Demo Seva Portal" sandbox="allow-scripts allow-same-origin allow-forms"></iframe>
@@ -84,6 +93,14 @@
 
 <div id="sms" hidden></div>
 
+<div id="profiles" hidden>
+  <div class="sheet" role="dialog" aria-labelledby="profTitle">
+    <h2><span id="profTitle">👤</span><button id="profClose" aria-label="Close">✕</button></h2>
+    <div id="profList"></div>
+    <p style="color:#555;font-size:14px">🔒 Encrypted on this phone (AES-GCM). Aadhaar and bank account numbers are never saved.</p>
+  </div>
+</div>
+
 <button id="welcome" aria-label="Start">
   <span class="big">🎤</span>
   <span class="hand">👆</span>
@@ -92,6 +109,8 @@
 
 <aside id="drawer" hidden>
   <h3>Demo drawer <small>(tap logo 3× to hide)</small></h3>
+  <p id="brainState">🧠 Brain: checking…</p>
+  <label><input type="checkbox" id="bargeOn" checked> Voice barge-in (talk over BolKaro to interrupt)</label>
   <label><input type="checkbox" id="noise"> Simulate noisy street</label>
   <label><input type="checkbox" id="slow"> Slow mode (0.75× speech, 4-digit chunks)</label>
   <form id="typed"><input type="text" id="typedIn" placeholder="Type what the user says…"><button>Say</button></form>
@@ -99,6 +118,8 @@
     Kisan mobiles: <b>9876543210</b> (paid) · <b>9123456780</b> (on hold) · OTP <b>123456</b><br>
     Demo Aadhaar: <b>2345 6789 0124</b> · Banks: SBI Purnia, SBI Jodhpur, Indian Bank Chennai
   </div>
+  <b>Latency</b> (user stops speaking → BolKaro's voice starts)
+  <pre id="lat"></pre>
   <p id="leaks"></p>
   <b>LLM payload log</b> (sensitive numbers never leave the device)
   <pre id="log"></pre>
