@@ -823,7 +823,7 @@ async function route(text) {
   if (intent === 'profile_show' || intent === 'profile_delete') { await profileCmd(intent); return null; }
   if (intent === 'question' && BRAIN) {
     const a = await brain('answer', { text, lang: S.lang });
-    if (a?.answer) { await sayText(a.answer); return null; }
+    if (a?.answer) { await sayText(a.answer); S.answered = true; return null; }
   }
   if (j && intent === 'other') await say('brainOff');
   return null;
@@ -844,7 +844,8 @@ async function start(text, task) {
         if (task || n > 3) break;
         text = null;
         panelTiles();
-        const r = await ask(n ? 'menuRetry' : 'menu');
+        const r = await ask(n && !S.answered ? 'menuRetry' : 'menu');
+        S.answered = false;
         task = r.choice; text = r.text;
       }
     }
