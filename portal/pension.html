@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Demo Seva Portal – Old Age Pension</title><link rel="stylesheet" href="portal.css"></head>
+<body>
+<div class="sandbox">SANDBOX – Not a government website</div>
+<header><b>Demo Seva Portal</b><a href="index.html">Home</a></header>
+<main>
+  <h1>Old Age Pension – New Application</h1>
+  <ol class="steps"><li data-s="1" class="on">1. Personal</li><li data-s="2">2. Address</li><li data-s="3">3. Bank &amp; Submit</li></ol>
+  <form id="f" onsubmit="return false">
+    <section data-page="1">
+      <label>Applicant Name <input id="p-name" autocomplete="off"></label>
+      <label>Father / Husband Name <input id="p-rel" autocomplete="off"></label>
+      <label>Date of Birth (DD/MM/YYYY) <input id="p-dob" placeholder="DD/MM/YYYY" autocomplete="off"></label>
+      <label>Gender <select id="p-gender"><option value="">Select</option><option>Female</option><option>Male</option><option>Other</option></select></label>
+      <label>Mobile Number <input id="p-mobile" inputmode="numeric" maxlength="10" autocomplete="off"></label>
+      <label>Aadhaar Number <input id="p-aadhaar" type="password" inputmode="numeric" maxlength="12" autocomplete="off"></label>
+      <button id="p-next1" type="button">Next</button>
+    </section>
+    <section data-page="2" hidden>
+      <label>State <select id="p-state"></select></label>
+      <label>District <select id="p-district"></select></label>
+      <label>Village <select id="p-village"></select></label>
+      <button id="p-back2" type="button" class="alt">Back</button><button id="p-next2" type="button">Next</button>
+    </section>
+    <section data-page="3" hidden>
+      <label>Bank Account Number <input id="p-acc" type="password" inputmode="numeric" maxlength="18" autocomplete="off"></label>
+      <label>Confirm Account Number <input id="p-acc2" inputmode="numeric" maxlength="18" autocomplete="off"></label>
+      <label>IFSC Code <input id="p-ifsc" maxlength="11" autocomplete="off"></label>
+      <p id="p-branch" class="hint"></p>
+      <div class="cap">
+        <canvas id="p-cap" width="170" height="54" aria-label="Captcha image"></canvas>
+        <button id="p-cap-new" type="button" class="alt" aria-label="New code">↻</button>
+        <button id="p-cap-audio" type="button" class="alt">🔊 Audio</button>
+      </div>
+      <label>Enter the code shown <input id="p-cap-input" inputmode="numeric" maxlength="5" autocomplete="off"></label>
+      <label class="chk"><input type="checkbox" id="p-declare"> I declare that the information given above is true to the best of my knowledge.</label>
+      <button id="p-back3" type="button" class="alt">Back</button><button id="p-submit" type="button">Submit Application</button>
+    </section>
+  </form>
+  <p id="p-err" class="err"></p>
+  <div id="p-done" class="done" hidden></div>
+</main>
+<script>
+const DATA = {
+  'Bihar': { Araria: ['Bhargama', 'Jokihat', 'Kursakanta'], Arwal: ['Kurtha', 'Karpi', 'Kaler'], Purnia: ['Banmankhi', 'Dhamdaha', 'Kasba'] },
+  'Rajasthan': { Jodhpur: ['Osian', 'Bilara', 'Luni'], Barmer: ['Balotra', 'Siwana', 'Chohtan'] },
+  'Tamil Nadu': { Chennai: ['Tondiarpet', 'Egmore', 'Mylapore'], Chengalpattu: ['Tambaram', 'Maduranthakam', 'Thiruporur'] },
+};
+const IFSC = { SBIN0PURN01: 'State Bank of India, Purnia Main Branch', SBIN0JODH01: 'State Bank of India, Jodhpur Main Branch', IDIB0CHEN01: 'Indian Bank, Chennai Main Branch' };
+const $ = id => document.getElementById(id);
+const v = id => $(id).value.trim();
+
+function showPage(n) {
+  document.querySelectorAll('[data-page]').forEach(s => s.hidden = +s.dataset.page !== n);
+  document.querySelectorAll('.steps li').forEach(li => li.classList.toggle('on', +li.dataset.s === n));
+}
+const opts = (sel, list) => {
+  sel.replaceChildren(new Option('Select', ''), ...list.map(x => new Option(x, x)));
+};
+opts($('p-state'), Object.keys(DATA)); opts($('p-district'), []); opts($('p-village'), []);
+$('p-state').onchange = () => { opts($('p-district'), Object.keys(DATA[v('p-state')] || {})); opts($('p-village'), []); };
+$('p-district').onchange = () => opts($('p-village'), (DATA[v('p-state')] || {})[v('p-district')] || []);
+$('p-ifsc').oninput = () => { const b = IFSC[v('p-ifsc').toUpperCase()]; $('p-branch').textContent = b ? '✔ ' + b : ''; };
+
+// CAPTCHA: the code lives only in this closure; the assistant must ask the user to read it.
+let code = '';
+function newCap() {
+  code = String(Math.floor(10000 + Math.random() * 90000));
+  const c = $('p-cap'), g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+  for (let i = 0; i < 6; i++) {
+    g.strokeStyle = `hsl(${Math.random() * 360},40%,70%)`; g.beginPath();
+    g.moveTo(Math.random() * c.width, Math.random() * c.height); g.lineTo(Math.random() * c.width, Math.random() * c.height); g.stroke();
+  }
+  g.font = 'bold 30px Arial'; g.fillStyle = '#263238'; g.textBaseline = 'middle';
+  [...code].forEach((d, i) => { g.save(); g.translate(18 + i * 30, 27); g.rotate((Math.random() - .5) * .5); g.fillText(d, 0, 0); g.restore(); });
+}
+newCap();
+$('p-cap-new').onclick = newCap;
+$('p-cap-audio').onclick = () => {
+  // speak through the top window when embedded (it holds the user's tap activation)
+  let W = window; try { if (parent.speechSynthesis) W = parent; } catch {}
+  W.speechSynthesis.cancel();
+  const said = [...code].join(', ');
+  const u = new W.SpeechSynthesisUtterance(`Your code is: ${said}. Again: ${said}.`);
+  u.lang = 'en-IN'; u.rate = 0.7;
+  u.onend = u.onerror = () => parent.postMessage({ type: 'captcha-audio-done' }, '*');
+  W.speechSynthesis.speak(u);
+};
+
+const err = (msg, field, page, c = '') => {
+  const e = $('p-err'); e.textContent = msg; e.dataset.field = field; e.dataset.code = c;
+  if (page) showPage(page);
+  return false;
+};
+function page1() {
+  $('p-err').textContent = '';
+  if (!v('p-name')) return err('Applicant name is required.', 'name', 1);
+  if (!v('p-rel')) return err('Father / Husband name is required.', 'relName', 1);
+  if (!/^\d{2}\/\d{2}\/\d{4}$/.test(v('p-dob'))) return err('Enter date of birth as DD/MM/YYYY.', 'dob', 1);
+  if (!v('p-gender')) return err('Select gender.', 'gender', 1);
+  if (!/^\d{10}$/.test(v('p-mobile'))) return err('Enter a 10-digit mobile number.', 'mobile', 1);
+  if (!/^\d{12}$/.test(v('p-aadhaar'))) return err('Enter a 12-digit Aadhaar number.', 'aadhaar', 1);
+  return true;
+}
+function page2() {
+  $('p-err').textContent = '';
+  if (!v('p-state') || !v('p-district') || !v('p-village')) return err('Select state, district and village.', 'state', 2);
+  return true;
+}
+$('p-next1').onclick = () => page1() && showPage(2);
+$('p-next2').onclick = () => page2() && showPage(3);
+$('p-back2').onclick = () => showPage(1);
+$('p-back3').onclick = () => showPage(2);
+
+$('p-submit').onclick = () => {
+  if (!page1() || !page2()) return;
+  if (!/^\d{9,18}$/.test(v('p-acc'))) return err('Enter a valid bank account number.', 'account', 3);
+  if (v('p-acc') !== v('p-acc2')) return err('Account numbers do not match.', 'account', 3);
+  if (!IFSC[v('p-ifsc').toUpperCase()]) return err('Unknown IFSC code.', 'bank', 3);
+  if (v('p-cap-input') !== code) { newCap(); $('p-cap-input').value = ''; return err('Captcha did not match. Please enter the new code.', 'captcha', 3, 'captcha'); }
+  if (!$('p-declare').checked) return err('Please accept the declaration.', 'declare', 3);
+  $('p-err').textContent = '';
+  const id = 'PEN-26-' + Math.floor(100000 + Math.random() * 900000);
+  const d = $('p-done');
+  d.replaceChildren();
+  const line = (t, b) => { const p = document.createElement('p'); p.textContent = t; if (b) { const s = document.createElement('b'); s.textContent = b; p.append(s); } d.append(p); };
+  const h = document.createElement('h2'); h.textContent = '✔ Application Submitted'; d.append(h);
+  line('Application ID: ', id);
+  line('Applicant: ' + v('p-name'));
+  line('District: ' + v('p-district') + ', ' + v('p-state'));
+  line('Aadhaar: XXXX XXXX ' + v('p-aadhaar').slice(-4));
+  line('Submitted: ' + new Date().toLocaleString('en-IN'));
+  d.dataset.appid = id;
+  $('f').hidden = true; document.querySelector('.steps').hidden = true; d.hidden = false;
+};
+</script>
+</body></html>

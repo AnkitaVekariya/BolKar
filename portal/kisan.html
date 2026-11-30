@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Demo Seva Portal – Kisan Status</title><link rel="stylesheet" href="portal.css"></head>
+<body>
+<div class="sandbox">SANDBOX – Not a government website</div>
+<header><b>Demo Seva Portal</b><a href="index.html">Home</a></header>
+<main>
+  <h1>Kisan Installment Status</h1>
+  <label>Registered Mobile Number <input id="k-mobile" inputmode="numeric" maxlength="10" autocomplete="off"></label>
+  <button id="k-getotp" type="button">Get OTP</button>
+  <label>Enter OTP <input id="k-otp" inputmode="numeric" maxlength="6" autocomplete="off"></label>
+  <button id="k-check" type="button">Check Status</button>
+  <p id="k-msg" class="err"></p>
+  <div id="k-result" hidden></div>
+</main>
+<script>
+const SEED = {
+  '9876543210': { name: 'Ramesh Kumar', place: 'Banmankhi, Purnia, Bihar', status: 'paid', inst: '21st Installment', amount: '2,000', date: '12-11-2026', bank: 'SBI Purnia' },
+  '9123456780': { name: 'Sunita Devi', place: 'Osian, Jodhpur, Rajasthan', status: 'hold', inst: '21st Installment',
+    reason: 'Aadhaar not seeded with bank account', fix: 'Link Aadhaar with your bank account at your bank branch or CSC and complete e-KYC.' },
+};
+const $ = id => document.getElementById(id);
+let otpFor = null;
+
+$('k-getotp').onclick = () => {
+  const m = $('k-mobile').value.trim();
+  if (!/^\d{10}$/.test(m)) return void ($('k-msg').textContent = 'Enter a valid 10-digit mobile number.');
+  otpFor = m;
+  const text = '123456 is your OTP for Demo Seva Portal. Do not share it with anyone. -SANDBX';
+  if (parent !== window) parent.postMessage({ type: 'sms', text }, '*');
+  $('k-msg').textContent = 'OTP sent to ' + m.slice(0, 2) + 'XXXXXX' + m.slice(-2) + (parent === window ? ' (demo OTP: 123456)' : '');
+};
+
+$('k-check').onclick = () => {
+  const r = $('k-result'), m = $('k-mobile').value.trim();
+  r.hidden = true;
+  if (otpFor !== m) { r.dataset.status = 'nootp'; return void ($('k-msg').textContent = 'Please click Get OTP first.'); }
+  if ($('k-otp').value.trim() !== '123456') { r.dataset.status = 'badotp'; return void ($('k-msg').textContent = 'Invalid OTP.'); }
+  $('k-msg').textContent = '';
+  const s = SEED[m];
+  const rows = s ? [['Beneficiary', s.name], ['Village', s.place], ['Installment', s.inst],
+    ['Status', s.status === 'paid' ? '<span class="ok">Credited</span>' : '<span class="hold">On Hold</span>'],
+    ...(s.status === 'paid' ? [['Amount', '₹' + s.amount], ['Credited On', s.date], ['Bank', s.bank]] : [['Reason', s.reason], ['Action Required', s.fix]])]
+    : [['Status', 'No record found for this mobile number.']];
+  r.innerHTML = '<table>' + rows.map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join('') + '</table>';
+  Object.assign(r.dataset, s
+    ? { status: s.status, amount: s.amount || '', date: s.date || '', bank: s.bank || '',
+        summary: s.status === 'paid' ? `₹${s.amount} credited on ${s.date} to ${s.bank}` : `On hold – ${s.reason}. ${s.fix}` }
+    : { status: 'none', summary: 'No record found' });
+  r.hidden = false;
+};
+</script>
+</body></html>
