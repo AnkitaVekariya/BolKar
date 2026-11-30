@@ -531,7 +531,8 @@ async function askField(f, c) {
       panelChoices(res.amb.map(v => ({ v, label: v })));
       const r2 = await ask('choose2', { a: res.amb[0], b: res.amb[1] }, { field: f.id, options: res.amb });
       if (r2.cmd) return cmdOut(r2);
-      const v = r2.choice || N.matchOption(r2.text || '', res.amb).value;
+      const m2 = N.matchOption(r2.text || '', res.amb);
+      const v = r2.choice || m2.value || m2.ambiguous?.[0]; // answering "A or B?": the closer one wins
       res = v ? { val: v, cap: v } : { err: 'errChoice' };
     }
     if (res.err) {
